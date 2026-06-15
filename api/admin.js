@@ -834,20 +834,36 @@ module.exports = async (req, res) => {
       req.on('end', async () => {
         const { ids } = JSON.parse(body);
         
-        if (redis) {
+        if (!redis) {
+          console.error('ERRO: Redis não está conectado!');
+          return res.status(500).json({ error: 'Redis não disponível. Verifique as variáveis de ambiente.' });
+        }
+        
+        try {
+          console.log('Salvando seleção no Redis:', ids.length, 'notícias');
+          console.log('IDs:', ids);
+          
           await redis.set('noticias-selecionadas', ids);
+          
+          // Verificar se salvou
+          const verificacao = await redis.get('noticias-selecionadas');
+          console.log('Verificação após salvar:', verificacao ? verificacao.length : 0, 'IDs');
+          
           // Salvar timestamp da última atualização para forçar refresh
           await redis.set('last-update', Date.now());
           // Limpar o cache-timestamp para forçar refresh imediato
           await redis.set('cache-timestamp', 0);
-          console.log('Seleção salva no Redis:', ids.length, 'notícias');
+          
+          console.log('✅ Seleção salva com sucesso no Redis');
           res.status(200).json({ success: true, count: ids.length });
-        } else {
-          res.status(500).json({ error: 'Redis não disponível' });
+        } catch(redisError) {
+          console.error('ERRO ao salvar no Redis:', redisError);
+          res.status(500).json({ error: 'Erro ao salvar no Redis: ' + redisError.message });
         }
       });
       return;
     } catch(e) {
+      console.error('ERRO geral:', e);
       return res.status(500).json({ error: e.message });
     }
   }
@@ -915,6 +931,44 @@ module.exports = async (req, res) => {
         res.status(500).json({ error: 'Redis não disponível' });
       }
       return;
+    } catch(e) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+
+  // API: Debug - Verificar estado do Redis
+  if (path === '/admin/api/debug-redis') {
+    try {
+      const debug = {
+        redisConnected: !!redis,
+        envVars: {
+          STORAGE_REST_API_URL: !!process.env.STORAGE_REST_API_URL,
+          STORAGE_REST_API_TOKEN: !!process.env.STORAGE_REST_API_TOKEN,
+          KV_REST_API_URL: !!process.env.KV_REST_API_URL,
+          KV_REST_API_TOKEN: !!process.env.KV_REST_API_TOKEN,
+        }
+      };
+      
+      if (redis) {
+        try {
+          const selecionadas = await redis.get('noticias-selecionadas');
+          const manuais = await redis.get('noticias-manuais');
+          const customizacoes = await redis.get('noticias-customizacoes');
+          const lastUpdate = await redis.get('last-update');
+          
+          debug.data = {
+            selecionadasCount: selecionadas ? selecionadas.length : 0,
+            selecionadas: selecionadas,
+            manuaisCount: manuais ? manuais.length : 0,
+            customizacoesCount: customizacoes ? Object.keys(customizacoes).length : 0,
+            lastUpdate: lastUpdate
+          };
+        } catch(e) {
+          debug.redisError = e.message;
+        }
+      }
+      
+      return res.status(200).json(debug);
     } catch(e) {
       return res.status(500).json({ error: e.message });
     }
